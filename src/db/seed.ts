@@ -47,32 +47,21 @@ export async function ensureSeeded() {
 
     // 2. Seed Users if empty
     const existingUsers = await db.select({ value: count() }).from(users);
-    const adminEmail = process.env.ADMIN_EMAIL || "admin@vortexplay.io";
-    const adminPassword = process.env.ADMIN_PASSWORD || "Admin@Vortex2026!#";
+    const adminEmail = process.env.ADMIN_EMAIL || "official.arvr@gmail.com";
+    const adminPassword = process.env.ADMIN_PASSWORD || "Aryan@1274#";
 
-    if ((existingUsers[0]?.value ?? 0) === 0) {
-      await db.insert(users).values([
-        {
-          email: adminEmail,
-          passwordHash: hashPassword(adminPassword),
-          username: "VortexAdmin",
-          role: "admin",
-          avatarUrl:
-            "https://images.pexels.com/photos/8108327/pexels-photo-8108327.jpeg?auto=compress&cs=tinysrgb&dpr=1&fit=crop&h=200&w=200",
-        },
-      ]);
-    } else {
-      // Ensure admin has a cryptographically hashed password
-      const [adminRecord] = await db
-        .select()
-        .from(users)
-        .where(eq(users.role, "admin"));
-      if (adminRecord && !adminRecord.passwordHash.includes(":")) {
-        await db
-          .update(users)
-          .set({ passwordHash: hashPassword(adminPassword) })
-          .where(eq(users.id, adminRecord.id));
-      }
+    const adminUser = await db.select().from(users).where(eq(users.email, "official.arvr@gmail.com"));
+    if (adminUser.length === 0) {
+      await db.insert(users).values({
+        email: "official.arvr@gmail.com",
+        passwordHash: hashPassword("Aryan@1274#"),
+        username: "Aryan",
+        role: "admin",
+        avatarUrl:
+          "https://images.pexels.com/photos/8108327/pexels-photo-8108327.jpeg?auto=compress&cs=tinysrgb&dpr=1&fit=crop&h=200&w=200",
+      });
+    } else if (adminUser[0].role !== "admin") {
+      await db.update(users).set({ role: "admin", passwordHash: hashPassword("Aryan@1274#") }).where(eq(users.email, "official.arvr@gmail.com"));
     }
 
     // 3. Seed Music Videos if empty
