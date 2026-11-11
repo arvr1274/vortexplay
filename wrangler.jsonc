@@ -23,5 +23,8 @@
 		// Enable image optimization
 		// see https://opennext.js.org/cloudflare/howtos/image
 		"binding": "IMAGES"
+	},
+	"vars": {
+		"DATABASE_URL": "postgresql://neondb_owner:npg_wHPoaIBA03gt@ep-royal-scene-b3g0wb7r-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
 	}
 }
