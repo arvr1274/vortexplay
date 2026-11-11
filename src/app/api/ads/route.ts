@@ -5,6 +5,8 @@ import { ensureSeeded } from "@/db/seed";
 import { getAdminFromRequest } from "@/lib/auth";
 import { eq, sql, desc } from "drizzle-orm";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     await ensureSeeded();
