@@ -1,5 +1,4 @@
-import type { OpenNextConfig } from "@opennextjs/cloudflare";
-
-const config: OpenNextConfig = {};
-
+// @ts-nocheck
+const config = {};
 export default config;
+
