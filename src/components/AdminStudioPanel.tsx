@@ -147,6 +147,10 @@ export function AdminStudioPanel({
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchPreviewItems, setBatchPreviewItems] = useState<any[]>([]);
 
+  // Multi-Select and Delete States
+  const [selectedVideoIds, setSelectedVideoIds] = useState<number[]>([]);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+
   // Link-Paste Video Publisher States
   const [pastedUrl, setPastedUrl] = useState("");
   const [extracting, setExtracting] = useState(false);
@@ -1450,24 +1454,131 @@ export function AdminStudioPanel({
             </div>
           )}
 
-          {/* Catalog Search / Filter Input */}
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-            <input
-              type="text"
-              placeholder="Search video library by title, category, or URL..."
-              value={catalogSearch}
-              onChange={(e) => setCatalogSearch(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#0B0B0E] pl-10 pr-4 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:border-[#FF9000] focus:outline-none"
-            />
-            {catalogSearch && (
+          {/* Catalog Search / Filter Input & Bulk Action Bar */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+              <input
+                type="text"
+                placeholder="Search video library by title, category, or URL..."
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-[#0B0B0E] pl-10 pr-4 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:border-[#FF9000] focus:outline-none"
+              />
+              {catalogSearch && (
+                <button
+                  onClick={() => setCatalogSearch("")}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400 hover:text-white"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {/* Select All / Delete All Actions */}
+            <div className="flex items-center gap-2 shrink-0">
               <button
-                onClick={() => setCatalogSearch("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400 hover:text-white"
+                onClick={() => {
+                  const filtered = videos.filter((v) => {
+                    if (!catalogSearch.trim()) return true;
+                    const q = catalogSearch.toLowerCase();
+                    return (
+                      v.title.toLowerCase().includes(q) ||
+                      v.category.toLowerCase().includes(q) ||
+                      v.videoUrl.toLowerCase().includes(q)
+                    );
+                  });
+                  if (selectedVideoIds.length === filtered.length && filtered.length > 0) {
+                    setSelectedVideoIds([]);
+                  } else {
+                    setSelectedVideoIds(filtered.map((v) => v.id));
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0B0B0E] px-3.5 py-2.5 text-xs font-bold text-zinc-300 hover:border-white/30 transition cursor-pointer"
               >
-                Clear
+                <span>{selectedVideoIds.length > 0 ? `Deselect All` : `Select All`}</span>
               </button>
-            )}
+
+              {selectedVideoIds.length > 0 && (
+                <button
+                  disabled={isBulkDeleting}
+                  onClick={async () => {
+                    if (
+                      !window.confirm(
+                        `Are you sure you want to permanently delete ${selectedVideoIds.length} selected video(s)?`
+                      )
+                    ) {
+                      return;
+                    }
+                    setIsBulkDeleting(true);
+                    try {
+                      const res = await fetch("/api/videos", {
+                        method: "DELETE",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ videoIds: selectedVideoIds }),
+                      });
+                      if (res.ok) {
+                        setDeleteToast(`Deleted ${selectedVideoIds.length} selected videos`);
+                        setSelectedVideoIds([]);
+                        if (typeof window !== "undefined") {
+                          window.location.reload();
+                        }
+                      } else {
+                        const err = await res.json();
+                        alert(err.error || "Failed to delete selected videos");
+                      }
+                    } catch (e: any) {
+                      alert(e.message || "Failed to delete");
+                    } finally {
+                      setIsBulkDeleting(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-lg shadow-rose-600/25 hover:bg-rose-500 transition cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete Selected ({selectedVideoIds.length})</span>
+                </button>
+              )}
+
+              <button
+                disabled={isBulkDeleting || videos.length === 0}
+                onClick={async () => {
+                  const confirmText = prompt(
+                    `DANGER: To delete ALL ${videos.length} videos in library, type "DELETE ALL" below:`
+                  );
+                  if (confirmText !== "DELETE ALL") {
+                    if (confirmText !== null) alert("Confirmation did not match. Operation cancelled.");
+                    return;
+                  }
+                  setIsBulkDeleting(true);
+                  try {
+                    const res = await fetch("/api/videos", {
+                      method: "DELETE",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ deleteAll: true }),
+                    });
+                    if (res.ok) {
+                      setDeleteToast("All videos deleted successfully");
+                      setSelectedVideoIds([]);
+                      if (typeof window !== "undefined") {
+                        window.location.reload();
+                      }
+                    } else {
+                      const err = await res.json();
+                      alert(err.error || "Failed to delete all videos");
+                    }
+                  } catch (e: any) {
+                    alert(e.message || "Failed to delete");
+                  } finally {
+                    setIsBulkDeleting(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs font-bold text-rose-400 hover:bg-rose-500/20 transition cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete All ({videos.length})</span>
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -1484,9 +1595,25 @@ export function AdminStudioPanel({
               .map((v) => (
                 <div
                   key={v.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0B0E] p-3 hover:border-white/20 transition"
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-3 transition ${
+                    selectedVideoIds.includes(v.id)
+                      ? "border-[#FF9000] bg-[#FF9000]/5"
+                      : "border-white/10 bg-[#0B0B0E] hover:border-white/20"
+                  }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedVideoIds.includes(v.id)}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedVideoIds((prev) => [...prev, v.id]);
+                        } else {
+                          setSelectedVideoIds((prev) => prev.filter((id) => id !== v.id));
+                        }
+                      }}
+                      className="h-4 w-4 rounded accent-[#FF9000] cursor-pointer shrink-0"
+                    />
                     <img
                       src={v.thumbnailUrl}
                       alt={v.title}

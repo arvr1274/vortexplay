@@ -237,3 +237,44 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const admin = await getAdminFromRequest(request);
+    if (!admin) {
+      return NextResponse.json(
+        { error: "Unauthorized. Admin privileges required." },
+        { status: 401 }
+      );
+    }
+
+    await ensureSeeded();
+    const body = await request.json();
+    const { videoIds, deleteAll } = body;
+
+    if (deleteAll) {
+      await db.delete(videos);
+      return NextResponse.json({ success: true, message: "All videos deleted" });
+    }
+
+    if (Array.isArray(videoIds) && videoIds.length > 0) {
+      const { inArray } = await import("drizzle-orm");
+      await db.delete(videos).where(inArray(videos.id, videoIds));
+      return NextResponse.json({
+        success: true,
+        message: `${videoIds.length} videos deleted`,
+      });
+    }
+
+    return NextResponse.json(
+      { error: "Provide videoIds array or deleteAll flag" },
+      { status: 400 }
+    );
+  } catch (error) {
+    console.error("DELETE /api/videos error:", error);
+    return NextResponse.json(
+      { error: "Failed to delete videos" },
+      { status: 500 }
+    );
+  }
+}
