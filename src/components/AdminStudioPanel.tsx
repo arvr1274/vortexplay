@@ -29,6 +29,8 @@ import {
   DollarSign,
   MousePointerClick,
   Layers,
+  Upload,
+  RefreshCw,
 } from "lucide-react";
 
 interface AdminStudioPanelProps {
@@ -133,8 +135,17 @@ export function AdminStudioPanel({
   onUpdateCategory,
 }: AdminStudioPanelProps) {
   const [activeTab, setActiveTab] = useState<
-    "link_publisher" | "video_catalog" | "category_manager" | "blog_publisher" | "ad_manager"
+    "link_publisher" | "batch_uploader" | "video_catalog" | "category_manager" | "blog_publisher" | "ad_manager"
   >("link_publisher");
+
+  // Batch Uploader States
+  const [batchFile, setBatchFile] = useState<File | null>(null);
+  const [batchCategory, setBatchCategory] = useState("Bollywood & Indian");
+  const [batchUploading, setBatchUploading] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [batchResults, setBatchResults] = useState<{ total: number; successCount: number; failedCount: number } | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchPreviewItems, setBatchPreviewItems] = useState<any[]>([]);
 
   // Link-Paste Video Publisher States
   const [pastedUrl, setPastedUrl] = useState("");
@@ -562,7 +573,19 @@ export function AdminStudioPanel({
             }`}
           >
             <Link2 className="h-4 w-4" />
-            <span>1. Paste Link & Publish Song</span>
+            <span>1. Paste Link & Publish</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("batch_uploader")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider transition cursor-pointer ${
+              activeTab === "batch_uploader"
+                ? "bg-[#FF9000] text-[#0B0B0E] shadow-lg shadow-[#FF9000]/25"
+                : "bg-[#0B0B0E] text-zinc-300 border border-white/10 hover:border-[#FF9000]/50"
+            }`}
+          >
+            <Upload className="h-4 w-4" />
+            <span>2. Batch File Upload (.txt, .json, .csv)</span>
           </button>
 
           <button
@@ -1119,6 +1142,274 @@ export function AdminStudioPanel({
                       </span>
                     ))}
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1.5: BATCH UPLOADER */}
+      {activeTab === "batch_uploader" && (
+        <div className="rounded-2xl border border-white/10 bg-[#141419] p-4 sm:p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
+                <Upload className="h-5 w-5 text-[#FF9000]" />
+                <span>Batch Music Video Importer</span>
+              </h2>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Upload URL lists via <strong>.txt</strong>, <strong>.json</strong>, or <strong>.csv</strong> files. Metadata is parsed and synced directly into your catalog.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#FF9000]/10 text-[#FF9000] border border-[#FF9000]/30">
+              Auto oEmbed Extraction
+            </span>
+          </div>
+
+          {/* Upload Box */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 space-y-4">
+              <div className="rounded-xl border-2 border-dashed border-white/15 hover:border-[#FF9000]/60 bg-[#0B0B0E]/60 p-6 text-center transition">
+                <input
+                  type="file"
+                  id="batch-file-input"
+                  accept=".txt,.json,.csv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setBatchFile(file);
+                    setBatchError(null);
+                    setBatchResults(null);
+
+                    try {
+                      const text = await file.text();
+                      let parsedItems: any[] = [];
+
+                      if (file.name.endsWith(".json")) {
+                        const json = JSON.parse(text);
+                        parsedItems = Array.isArray(json) ? json : [];
+                      } else if (file.name.endsWith(".csv")) {
+                        const lines = text.split(/\r?\n/).filter(Boolean);
+                        if (lines.length > 1) {
+                          const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+                          const urlIdx = headers.indexOf("url");
+                          const titleIdx = headers.indexOf("title");
+                          const channelIdx = headers.indexOf("channel");
+                          const durIdx = headers.indexOf("duration");
+                          const viewsIdx = headers.indexOf("views");
+                          const kwIdx = headers.indexOf("keyword");
+
+                          for (let i = 1; i < lines.length; i++) {
+                            // Basic CSV line parse handling quoted commas
+                            const row = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || lines[i].split(",");
+                            const cleanCell = (val?: string) => (val || "").replace(/^"|"$/g, "").trim();
+                            const url = cleanCell(row[urlIdx !== -1 ? urlIdx : 1]);
+                            if (url && url.startsWith("http")) {
+                              parsedItems.push({
+                                url,
+                                title: titleIdx !== -1 ? cleanCell(row[titleIdx]) : undefined,
+                                channel: channelIdx !== -1 ? cleanCell(row[channelIdx]) : undefined,
+                                duration: durIdx !== -1 ? cleanCell(row[durIdx]) : undefined,
+                                views: viewsIdx !== -1 ? cleanCell(row[viewsIdx]) : undefined,
+                                keyword: kwIdx !== -1 ? cleanCell(row[kwIdx]) : undefined,
+                              });
+                            }
+                          }
+                        }
+                      } else {
+                        // .txt (one URL per line)
+                        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("http"));
+                        parsedItems = lines.map((url) => ({ url }));
+                      }
+
+                      setBatchPreviewItems(parsedItems);
+                    } catch (err: any) {
+                      setBatchError(`Failed to parse file: ${err.message}`);
+                    }
+                  }}
+                />
+
+                <label
+                  htmlFor="batch-file-input"
+                  className="flex flex-col items-center justify-center cursor-pointer space-y-3"
+                >
+                  <div className="h-12 w-12 rounded-2xl bg-[#FF9000]/10 flex items-center justify-center text-[#FF9000]">
+                    <Upload className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <span className="text-sm font-bold text-white hover:text-[#FF9000]">
+                      Click to choose file
+                    </span>
+                    <span className="text-xs text-zinc-400"> or drag and drop</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500">
+                    Supports <strong>.txt</strong> (URL list), <strong>.json</strong>, and <strong>.csv</strong> (with url, title, channel columns)
+                  </p>
+                </label>
+              </div>
+
+              {batchFile && (
+                <div className="flex items-center justify-between rounded-xl bg-[#0B0B0E] p-3 border border-white/10">
+                  <div className="flex items-center gap-3">
+                    <FileText className="h-5 w-5 text-[#FF9000]" />
+                    <div>
+                      <p className="text-xs font-bold text-white">{batchFile.name}</p>
+                      <p className="text-[10px] text-zinc-400">
+                        {(batchFile.size / 1024).toFixed(1)} KB • {batchPreviewItems.length} videos detected
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setBatchFile(null);
+                      setBatchPreviewItems([]);
+                      setBatchResults(null);
+                    }}
+                    className="text-xs text-zinc-400 hover:text-red-400 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+
+              {/* Default Category Selector */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase text-zinc-300">
+                  Assign Category to Imported Songs
+                </label>
+                <select
+                  value={batchCategory}
+                  onChange={(e) => setBatchCategory(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#0B0B0E] px-3.5 py-2.5 text-xs text-white focus:border-[#FF9000] focus:outline-none"
+                >
+                  {allCategories.map((cName) => (
+                    <option key={cName} value={cName}>
+                      {cName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Actions */}
+              <button
+                disabled={batchUploading || batchPreviewItems.length === 0}
+                onClick={async () => {
+                  if (batchPreviewItems.length === 0) return;
+                  setBatchUploading(true);
+                  setBatchError(null);
+                  setBatchResults(null);
+
+                  try {
+                    // Send in chunks of 25 for safe serverless execution
+                    const CHUNK_SIZE = 25;
+                    let totalSuccess = 0;
+                    let totalFailed = 0;
+
+                    for (let i = 0; i < batchPreviewItems.length; i += CHUNK_SIZE) {
+                      const chunk = batchPreviewItems.slice(i, i + CHUNK_SIZE);
+                      setBatchProgress({ current: Math.min(i + CHUNK_SIZE, batchPreviewItems.length), total: batchPreviewItems.length });
+
+                      const res = await fetch("/api/admin/batch-import", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          items: chunk,
+                          defaultCategory: batchCategory,
+                        }),
+                      });
+
+                      if (!res.ok) {
+                        const errData = await res.json();
+                        throw new Error(errData.error || "Batch request failed");
+                      }
+
+                      const data = await res.json();
+                      totalSuccess += data.successCount || 0;
+                      totalFailed += data.failedCount || 0;
+                    }
+
+                    setBatchResults({
+                      total: batchPreviewItems.length,
+                      successCount: totalSuccess,
+                      failedCount: totalFailed,
+                    });
+                    if (typeof window !== "undefined") {
+                      window.location.reload();
+                    }
+                  } catch (err: any) {
+                    setBatchError(err.message || "Failed to complete batch upload");
+                  } finally {
+                    setBatchUploading(false);
+                    setBatchProgress(null);
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF9000] py-3 text-xs font-black uppercase text-[#0B0B0E] shadow-lg shadow-[#FF9000]/20 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              >
+                {batchUploading ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    <span>Importing ({batchProgress?.current || 0} / {batchProgress?.total || batchPreviewItems.length})...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Start Batch Import ({batchPreviewItems.length} Tracks)</span>
+                  </>
+                )}
+              </button>
+
+              {batchError && (
+                <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-400">
+                  {batchError}
+                </div>
+              )}
+
+              {batchResults && (
+                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4 space-y-1">
+                  <p className="text-xs font-black text-emerald-400 flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Batch Import Completed Successfully!
+                  </p>
+                  <p className="text-[11px] text-zinc-300">
+                    Imported <strong>{batchResults.successCount}</strong> tracks into category &quot;{batchCategory}&quot;.
+                    {batchResults.failedCount > 0 && ` (${batchResults.failedCount} failed)`}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Preview List */}
+            <div className="lg:col-span-5 rounded-xl border border-white/10 bg-[#0B0B0E] p-4 flex flex-col h-[400px]">
+              <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                <span className="text-xs font-bold text-white uppercase">Detected Queue Preview</span>
+                <span className="text-[10px] text-zinc-400 font-mono">{batchPreviewItems.length} Items</span>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2 mt-3 pr-1 text-xs">
+                {batchPreviewItems.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-zinc-500 text-center">
+                    <Film className="h-8 w-8 mb-2 opacity-40" />
+                    <p>Select or drop a .txt, .json, or .csv file to see queue</p>
+                  </div>
+                ) : (
+                  batchPreviewItems.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-lg border border-white/5 bg-[#141419] p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-white truncate">
+                          {item.title || item.url}
+                        </p>
+                        <p className="text-[10px] text-zinc-400 truncate">
+                          {item.channel || "Auto-detecting artist"} {item.duration ? `• ${item.duration}` : ""}
+                        </p>
+                      </div>
+                      <span className="text-[10px] font-mono text-[#FF9000] shrink-0">#{idx + 1}</span>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>
