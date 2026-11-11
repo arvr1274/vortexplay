@@ -1,4 +1,5 @@
-import { db, pool } from "./index";
+import { db } from "./index";
+import { neon } from "@neondatabase/serverless";
 import {
   users,
   videos,
@@ -31,7 +32,8 @@ export async function ensureSeeded() {
 
   try {
     // Ensure all tables exist via idempotent DDL
-    await pool.query(`
+    const sql = neon(process.env.DATABASE_URL!);
+    await sql`
       CREATE TABLE IF NOT EXISTS categories (
         id SERIAL PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
@@ -124,7 +126,7 @@ export async function ensureSeeded() {
         is_active BOOLEAN NOT NULL DEFAULT true,
         created_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
-    `);
+    `;
 
     // 1. Seed Categories if empty
     const existingCats = await db.select({ value: count() }).from(categories);

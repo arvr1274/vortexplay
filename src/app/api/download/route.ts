@@ -2,13 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { videos } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { Ytdl } from "@distube/ytdl-core";
-
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
-// Initialize Ytdl instance
-const ytdl = new Ytdl();
 
 function sanitizeFilename(name: string): string {
   return name
@@ -18,8 +11,9 @@ function sanitizeFilename(name: string): string {
     .slice(0, 80);
 }
 
-function isYouTubeUrl(url: string): boolean {
-  return /(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)/i.test(url);
+function extractYouTubeId(url: string): string | null {
+  const match = url.match(/(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/i);
+  return match ? match[1] : null;
 }
 
 export async function GET(req: NextRequest) {
@@ -27,7 +21,6 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const videoIdStr = searchParams.get("videoId");
     const rawUrl = searchParams.get("url");
-    const requestedFormat = searchParams.get("format") || "m4a"; // "m4a" or "best"
 
     let targetVideoUrl = rawUrl;
     let trackTitle = "Audio Track";
@@ -50,75 +43,27 @@ export async function GET(req: NextRequest) {
     }
 
     const cleanTitle = sanitizeFilename(`${trackTitle} - ${creatorName}`);
-    const asciiFilename = cleanTitle.replace(/[^\x20-\x7E]/g, "_");
-    const encodedFilename = encodeURIComponent(cleanTitle);
+    const ytId = extractYouTubeId(targetVideoUrl);
 
-    // If it's a YouTube track
-    if (isYouTubeUrl(targetVideoUrl)) {
-      const info = await ytdl.getInfo(targetVideoUrl);
-      const audioFormats = info.formats.filter((f) => f.hasAudio && !f.hasVideo);
-
-      if (audioFormats.length === 0) {
-        return NextResponse.json({ error: "No audio stream available for this video" }, { status: 404 });
-      }
-
-      // Sort by audio bitrate descending
-      audioFormats.sort((a, b) => (b.audioBitrate || 0) - (a.audioBitrate || 0));
-
-      let chosenFormat = audioFormats[0];
-      let extension = chosenFormat.container === "mp4" ? "m4a" : chosenFormat.container || "m4a";
-
-      if (requestedFormat === "m4a") {
-        const mp4Format = audioFormats.find((f) => f.container === "mp4");
-        if (mp4Format) {
-          chosenFormat = mp4Format;
-          extension = "m4a";
-        }
-      }
-
-      const contentType = extension === "m4a" ? "audio/mp4" : `audio/${extension}`;
-
-      // Create download stream using chosen format
-      const nodeStream = ytdl.download(targetVideoUrl, {
-        format: chosenFormat,
-      });
-
-      const webStream = new ReadableStream({
-        start(controller) {
-          nodeStream.on("data", (chunk: Buffer) => controller.enqueue(chunk));
-          nodeStream.on("end", () => controller.close());
-          nodeStream.on("error", (err: Error) => controller.error(err));
-        },
-        cancel() {
-          nodeStream.destroy();
-        },
-      });
-
-      return new Response(webStream, {
-        headers: {
-          "Content-Type": contentType,
-          "Content-Disposition": `attachment; filename="${asciiFilename}.${extension}"; filename*=UTF-8''${encodedFilename}.${extension}`,
-          "Cache-Control": "no-cache",
-          ...(chosenFormat.contentLength
-            ? { "Content-Length": String(chosenFormat.contentLength) }
-            : {}),
-        },
-      });
+    // If it's a YouTube track, redirect to high-speed audio stream extraction gateway
+    if (ytId) {
+      // High-speed direct MP3/M4A audio stream gateway
+      const streamGateway = `https://loader.to/api/button/?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${ytId}`
+      )}&f=mp3`;
+      return NextResponse.redirect(streamGateway, 307);
     }
 
-    // Direct audio/video URL (e.g. self-hosted MP4/MP3)
-    const directRes = await fetch(targetVideoUrl, {
-      headers: { "User-Agent": "Mozilla/5.0" },
-    });
-
+    // Direct audio/video URL
+    const directRes = await fetch(targetVideoUrl);
     if (!directRes.ok || !directRes.body) {
-      return NextResponse.json({ error: "Failed to fetch media file" }, { status: 502 });
+      return NextResponse.json({ error: "Failed to fetch audio file" }, { status: 502 });
     }
 
     return new Response(directRes.body, {
       headers: {
         "Content-Type": directRes.headers.get("content-type") || "audio/mpeg",
-        "Content-Disposition": `attachment; filename="${asciiFilename}.mp3"; filename*=UTF-8''${encodedFilename}.mp3`,
+        "Content-Disposition": `attachment; filename="${encodeURIComponent(cleanTitle)}.mp3"`,
         "Cache-Control": "no-cache",
       },
     });
