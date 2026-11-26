@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { videos } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { getAdminFromRequest } from "@/lib/auth";
+import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -128,7 +129,8 @@ export async function POST(request: NextRequest) {
           .replace(/\s+/g, "-")
           .slice(0, 50);
         const uniqueSuffix = (ytId || Math.random().toString(36).substring(2, 8)).toLowerCase();
-        const slug = `${baseSlug || "video"}-${uniqueSuffix}`;
+        const randId = Math.random().toString(36).substring(2, 6);
+        const slug = `${baseSlug || "video"}-${uniqueSuffix}-${randId}`;
 
         const tags = [
           "Music Video",
@@ -170,6 +172,39 @@ export async function POST(request: NextRequest) {
           schemaType: "MusicVideoObject",
         };
 
+        // Check if video with this URL already exists to update instead of fail/duplicate
+        const existing = await db
+          .select()
+          .from(videos)
+          .where(eq(videos.videoUrl, rawUrl))
+          .limit(1);
+
+        if (existing.length > 0) {
+          const [updated] = await db
+            .update(videos)
+            .set({
+              title,
+              subtitle,
+              description,
+              creatorName,
+              duration,
+              category,
+              views: viewsCount > 1 ? viewsCount : existing[0].views,
+              thumbnailUrl,
+              previewFrames,
+              tags,
+              hashtags,
+              subtitlesData,
+              seoMeta,
+            })
+            .where(eq(videos.id, existing[0].id))
+            .returning();
+
+          results.push({ index: i, success: true, video: updated, action: "updated" });
+          successCount++;
+          continue;
+        }
+
         const [created] = await db
           .insert(videos)
           .values({
@@ -199,7 +234,7 @@ export async function POST(request: NextRequest) {
           })
           .returning();
 
-        results.push({ index: i, success: true, video: created });
+        results.push({ index: i, success: true, video: created, action: "created" });
         successCount++;
       } catch (err: any) {
         console.error(`Error importing item ${i}:`, err);
@@ -223,3 +258,4 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+

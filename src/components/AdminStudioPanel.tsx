@@ -33,6 +33,62 @@ import {
   RefreshCw,
 } from "lucide-react";
 
+/**
+ * RFC 4180 compliant CSV parser.
+ * Properly parses quoted cells containing commas, escaped quotes (""), and line breaks.
+ */
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const nextChar = text[i + 1];
+
+    if (inQuotes) {
+      if (char === '"') {
+        if (nextChar === '"') {
+          currentCell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentCell += char;
+      }
+    } else {
+      if (char === '"') {
+        inQuotes = true;
+      } else if (char === ',') {
+        currentRow.push(currentCell.trim());
+        currentCell = "";
+      } else if (char === '\r') {
+        // ignore carriage return
+      } else if (char === '\n') {
+        currentRow.push(currentCell.trim());
+        if (currentRow.some((c) => c.length > 0)) {
+          rows.push(currentRow);
+        }
+        currentRow = [];
+        currentCell = "";
+      } else {
+        currentCell += char;
+      }
+    }
+  }
+
+  if (currentCell.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentCell.trim());
+    if (currentRow.some((c) => c.length > 0)) {
+      rows.push(currentRow);
+    }
+  }
+
+  return rows;
+}
+
 interface AdminStudioPanelProps {
   videos: Video[];
   blogs: BlogPost[];
@@ -146,6 +202,96 @@ export function AdminStudioPanel({
   const [batchResults, setBatchResults] = useState<{ total: number; successCount: number; failedCount: number } | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchPreviewItems, setBatchPreviewItems] = useState<any[]>([]);
+
+  const handleProcessBatchFile = async (file: File) => {
+    if (!file) return;
+    setBatchFile(file);
+    setBatchError(null);
+    setBatchResults(null);
+
+    try {
+      const text = await file.text();
+      let parsedItems: any[] = [];
+      const cleanCell = (val?: string) => (val || "").replace(/^"+|"+$/g, "").trim();
+
+      if (file.name.toLowerCase().endsWith(".json")) {
+        const json = JSON.parse(text);
+        parsedItems = Array.isArray(json) ? json : [];
+      } else if (file.name.toLowerCase().endsWith(".csv")) {
+        const rows = parseCsvRows(text);
+        if (rows.length > 1) {
+          const headers = rows[0].map((h) => cleanCell(h).toLowerCase());
+
+          const findHeaderIdx = (candidates: string[]) => {
+            for (const cand of candidates) {
+              const idx = headers.indexOf(cand);
+              if (idx !== -1) return idx;
+            }
+            return -1;
+          };
+
+          const urlIdx = findHeaderIdx([
+            "url",
+            "link",
+            "video_url",
+            "video url",
+            "video link",
+            "youtube_url",
+            "youtube url",
+          ]);
+          const titleIdx = findHeaderIdx([
+            "title",
+            "video_title",
+            "video title",
+            "song_title",
+            "song title",
+            "name",
+            "track",
+          ]);
+          const channelIdx = findHeaderIdx([
+            "channel",
+            "artist",
+            "creator",
+            "author",
+            "uploader",
+            "channel_name",
+            "channel name",
+          ]);
+          const durIdx = findHeaderIdx(["duration", "length", "time"]);
+          const viewsIdx = findHeaderIdx(["views", "view_count", "views_count"]);
+          const kwIdx = findHeaderIdx(["keyword", "keywords", "category", "tag", "tags"]);
+          const thumbIdx = findHeaderIdx(["thumbnail", "thumbnail_url", "thumb", "image"]);
+
+          for (let i = 1; i < rows.length; i++) {
+            const row = rows[i];
+            const url = cleanCell(row[urlIdx !== -1 ? urlIdx : 1]);
+            if (url && url.startsWith("http")) {
+              parsedItems.push({
+                url,
+                title: titleIdx !== -1 ? cleanCell(row[titleIdx]) : undefined,
+                channel: channelIdx !== -1 ? cleanCell(row[channelIdx]) : undefined,
+                duration: durIdx !== -1 ? cleanCell(row[durIdx]) : undefined,
+                views: viewsIdx !== -1 ? cleanCell(row[viewsIdx]) : undefined,
+                keyword: kwIdx !== -1 ? cleanCell(row[kwIdx]) : undefined,
+                thumbnail: thumbIdx !== -1 ? cleanCell(row[thumbIdx]) : undefined,
+              });
+            }
+          }
+        }
+      } else {
+        // .txt (one URL per line)
+        const lines = text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith("http"));
+        parsedItems = lines.map((url) => ({ url }));
+      }
+
+      setBatchPreviewItems(parsedItems);
+    } catch (err: any) {
+      setBatchError(`Failed to parse file: ${err.message}`);
+    }
+  };
 
   // Multi-Select and Delete States
   const [selectedVideoIds, setSelectedVideoIds] = useState<number[]>([]);
@@ -1173,7 +1319,25 @@ export function AdminStudioPanel({
           {/* Upload Box */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-7 space-y-4">
-              <div className="rounded-xl border-2 border-dashed border-white/15 hover:border-[#FF9000]/60 bg-[#0B0B0E]/60 p-6 text-center transition">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const droppedFile = e.dataTransfer.files?.[0];
+                  if (droppedFile) {
+                    await handleProcessBatchFile(droppedFile);
+                  }
+                }}
+                className="rounded-xl border-2 border-dashed border-white/15 hover:border-[#FF9000]/60 bg-[#0B0B0E]/60 p-6 text-center transition"
+              >
                 <input
                   type="file"
                   id="batch-file-input"
@@ -1181,55 +1345,8 @@ export function AdminStudioPanel({
                   className="hidden"
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
-                    if (!file) return;
-                    setBatchFile(file);
-                    setBatchError(null);
-                    setBatchResults(null);
-
-                    try {
-                      const text = await file.text();
-                      let parsedItems: any[] = [];
-
-                      if (file.name.endsWith(".json")) {
-                        const json = JSON.parse(text);
-                        parsedItems = Array.isArray(json) ? json : [];
-                      } else if (file.name.endsWith(".csv")) {
-                        const lines = text.split(/\r?\n/).filter(Boolean);
-                        if (lines.length > 1) {
-                          const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
-                          const urlIdx = headers.indexOf("url");
-                          const titleIdx = headers.indexOf("title");
-                          const channelIdx = headers.indexOf("channel");
-                          const durIdx = headers.indexOf("duration");
-                          const viewsIdx = headers.indexOf("views");
-                          const kwIdx = headers.indexOf("keyword");
-
-                          for (let i = 1; i < lines.length; i++) {
-                            // Basic CSV line parse handling quoted commas
-                            const row = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || lines[i].split(",");
-                            const cleanCell = (val?: string) => (val || "").replace(/^"|"$/g, "").trim();
-                            const url = cleanCell(row[urlIdx !== -1 ? urlIdx : 1]);
-                            if (url && url.startsWith("http")) {
-                              parsedItems.push({
-                                url,
-                                title: titleIdx !== -1 ? cleanCell(row[titleIdx]) : undefined,
-                                channel: channelIdx !== -1 ? cleanCell(row[channelIdx]) : undefined,
-                                duration: durIdx !== -1 ? cleanCell(row[durIdx]) : undefined,
-                                views: viewsIdx !== -1 ? cleanCell(row[viewsIdx]) : undefined,
-                                keyword: kwIdx !== -1 ? cleanCell(row[kwIdx]) : undefined,
-                              });
-                            }
-                          }
-                        }
-                      } else {
-                        // .txt (one URL per line)
-                        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("http"));
-                        parsedItems = lines.map((url) => ({ url }));
-                      }
-
-                      setBatchPreviewItems(parsedItems);
-                    } catch (err: any) {
-                      setBatchError(`Failed to parse file: ${err.message}`);
+                    if (file) {
+                      await handleProcessBatchFile(file);
                     }
                   }}
                 />
